@@ -12,7 +12,8 @@
 | 限额与重置时间识别 | 支持简体中文、繁体中文与英文提示（如 `目标使用受限`、`在 04:46后重试`、`将于 04:46 重置`、`Try again at 4:46 PM`、`Resets in 2h 15m`），支持跨午夜推算，且不会把 Goal 已运行时长（如 `• 4h 43m 49s`）误判为重置倒计时。 |
 | 零外部依赖 UIA 桥接 | 核心状态机使用 Python 标准库，通过 PowerShell 7（`pwsh`）调用 `.NET UIAutomationClient`，无需 `pip install`。 |
 | 优先无侵入式触发 | 优先调用按钮的 UIA `InvokePattern`（不抢占鼠标光标）；仅在显式开启 `--allow-mouse-fallback` 时才回退到坐标点击。 |
-| 双端高危按钮黑名单 | Python 与 PowerShell 双端硬编码拦截 `重置使用量`、`升级`、`删除`、`充值`、`退出` 等高风险按钮，防止误消耗重置次数或误删目标。 |
+| 双端高危与标题栏黑名单 | Python 与 PowerShell 双端硬编码拦截 `重置使用量`、`升级`、`删除`、`充值`、`退出` 以及 Windows 标题栏按钮（`最小化`、`最大化`、`恢复`/`向下还原`、`关闭`），防止误触。 |
+| Electron 无障碍树自动唤醒 | 默认严格按进程名 `^(ChatGPT|Codex)$` 匹配（不误抓其他窗口），并在检测到空渲染树时自动发送 `WM_GETOBJECT` / `AccessibleObjectFromWindow` 握手唤醒 Chromium 无障碍树。 |
 | 完备防呆保护 | 支持 `--inspect` 只读探测、`--dry-run` 演练模式、单实例锁、最小点击冷却间隔（默认 `180s`）、最大续跑次数上限（默认 `6` 次）与 `--keep-awake` 防休眠。 |
 
 ## 项目结构

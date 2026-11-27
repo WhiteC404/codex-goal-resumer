@@ -24,7 +24,7 @@ LIMIT_INDICATORS: tuple[str, ...] = (
     "limit reached",
 )
 
-# Safety denylist: never click destructive, billing, upgrade, or quota-consuming reset buttons.
+# Safety denylist: never click destructive, billing, upgrade, quota-reset, or window-chrome buttons.
 FORBIDDEN_BUTTON_KEYWORDS: tuple[str, ...] = (
     "重置使用量",
     "重置用量",
@@ -52,10 +52,22 @@ FORBIDDEN_BUTTON_KEYWORDS: tuple[str, ...] = (
     "close",
     "关闭",
     "關閉",
+    "最小化",
+    "最大化",
+    "向下还原",
+    "向下還原",
+    "还原",
+    "還原",
+    "minimize",
+    "maximize",
+    "restore",
     "sign out",
     "log out",
     "退出",
 )
+
+# Exact window-chrome button labels that must never be treated as a Goal resume button.
+FORBIDDEN_EXACT_NAMES: frozenset[str] = frozenset({"恢复", "恢復"})
 
 # Priority tiers for locating the Resume Goal button.
 RESUME_BUTTON_TIERS: tuple[tuple[str, ...], ...] = (
@@ -70,9 +82,7 @@ RESUME_BUTTON_TIERS: tuple[tuple[str, ...], ...] = (
     ),
     (
         "继续",
-        "恢复",
         "繼續",
-        "恢復",
         "resume",
         "continue",
         "play",
@@ -157,6 +167,7 @@ class WindowSnapshot:
     process_id: int
     texts: tuple[str, ...]
     buttons: tuple[UIAButton, ...]
+    is_minimized: bool = False
 
 
 @dataclass(frozen=True)
@@ -257,7 +268,9 @@ def parse_limit_status(texts: Sequence[str], now: datetime | None = None) -> Lim
 
 
 def is_forbidden_button(button: UIAButton) -> bool:
-    """Return True if the button matches any destructive, upgrade, or instant-reset keyword."""
+    """Return True if the button matches any destructive, upgrade, instant-reset, or window-chrome label."""
+    if button.name.strip().lower() in FORBIDDEN_EXACT_NAMES:
+        return True
     combined = f"{button.name} {button.help_text} {button.automation_id}".lower()
     return any(keyword in combined for keyword in FORBIDDEN_BUTTON_KEYWORDS)
 

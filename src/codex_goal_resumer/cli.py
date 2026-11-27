@@ -62,13 +62,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--process-pattern",
         type=str,
         default=None,
-        help="Regex matching target process names (default: ChatGPT|Codex).",
+        help="Regex matching target process names (default: ^(ChatGPT|Codex)$).",
     )
     parser.add_argument(
         "--title-pattern",
         type=str,
         default=None,
-        help="Regex matching target window titles (default: ChatGPT|Codex).",
+        help="Optional regex that window title must also match (default: empty / any title).",
     )
     parser.add_argument(
         "--button-pattern",
@@ -178,7 +178,12 @@ def run_inspect(cfg: AppConfig, backend: PowerShellUIABackend) -> int:
         status = parse_limit_status(win.texts, now=now)
         candidate, reason = select_resume_button(win.buttons, custom_pattern=cfg.button_name_pattern)
 
-        print(f"=== Window #{idx}: '{win.window_title}' (PID={win.process_id}, Proc={win.process_name}) ===")
+        print(
+            f"=== Window #{idx}: '{win.window_title}' "
+            f"(PID={win.process_id}, Proc={win.process_name}, Minimized={win.is_minimized}) ==="
+        )
+        if win.is_minimized:
+            print("WARNING: Window is minimized! Restore it on desktop so Chromium exposes its UI tree.")
         print(f"Texts collected: {len(win.texts)} | Buttons collected: {len(win.buttons)}")
         print(f"Rate limited   : {status.is_limited}")
         if status.matched_indicators:

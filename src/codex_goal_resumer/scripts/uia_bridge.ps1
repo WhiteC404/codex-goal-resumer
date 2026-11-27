@@ -5,8 +5,8 @@ param(
     [ValidateSet("snapshot", "invoke")]
     [string]$Action,
 
-    [string]$ProcessPattern = "ChatGPT|Codex",
-    [string]$TitlePattern = "ChatGPT|Codex",
+    [string]$ProcessPattern = "^(ChatGPT|Codex)$",
+    [string]$TitlePattern = "",
     [string]$TargetRuntimeId = "",
     [int]$MaxElements = 2500,
     [switch]$AllowMouseFallback
@@ -17,13 +17,88 @@ $ErrorActionPreference = "Stop"
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class NativeWin32 {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+
+    public delegate bool EnumChildProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd, uint Msg, UIntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out UIntPtr lpdwResult
+    );
+    [DllImport("oleacc.dll")]
+    public static extern int AccessibleObjectFromWindow(
+        IntPtr hwnd, uint dwObjectID, ref Guid riid,
+        [MarshalAs(UnmanagedType.IUnknown)] out object ppvObject
+    );
+
+    public const int SW_RESTORE = 9;
+    public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    public const uint WM_GETOBJECT = 0x003D;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const uint OBJID_CLIENT = 0xFFFFFFFC;
+
+    public static void WakeChromiumAccessibility(IntPtr rootHwnd) {
+        if (rootHwnd == IntPtr.Zero) return;
+        var targets = new List<IntPtr> { rootHwnd };
+        EnumChildWindows(rootHwnd, (child, lParam) => {
+            var sb = new StringBuilder(128);
+            GetClassName(child, sb, sb.Capacity);
+            string cls = sb.ToString();
+            if (cls.Contains("Chrome", StringComparison.OrdinalIgnoreCase) ||
+                cls.Contains("Intermediate D3D", StringComparison.OrdinalIgnoreCase) ||
+                cls.Contains("WebView", StringComparison.OrdinalIgnoreCase)) {
+                targets.Add(child);
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        Guid iidAccessible = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+        foreach (IntPtr h in targets) {
+            try {
+                UIntPtr res;
+                // OBJID_CLIENT (-4) and UiaRootObjectId (-25) wake Chromium BrowserAccessibilityManager.
+                SendMessageTimeout(h, WM_GETOBJECT, UIntPtr.Zero, new IntPtr(-4), SMTO_ABORTIFHUNG, 300, out res);
+                SendMessageTimeout(h, WM_GETOBJECT, UIntPtr.Zero, new IntPtr(-25), SMTO_ABORTIFHUNG, 300, out res);
+                object accObj;
+                if (AccessibleObjectFromWindow(h, OBJID_CLIENT, ref iidAccessible, out accObj) == 0 && accObj != null) {
+                    Marshal.FinalReleaseComObject(accObj);
+                }
+            } catch {
+                // Best-effort handshake only.
+            }
+        }
+    }
+}
+"@
+
 $ForbiddenKeywords = @(
     "重置使用量", "重置用量", "重置额度", "重置額度", "reset usage", "instant reset",
     "升级", "升級", "upgrade",
     "删除", "刪除", "delete", "remove", "trash",
     "充值", "儲值", "top up", "add credits", "buy", "purchase", "billing",
-    "cancel", "取消", "close", "关闭", "關閉", "sign out", "log out", "退出"
+    "cancel", "取消", "close", "关闭", "關閉",
+    "最小化", "最大化", "向下还原", "向下還原", "还原", "還原", "minimize", "maximize", "restore",
+    "sign out", "log out", "退出"
 )
+$ForbiddenExactNames = @("恢复", "恢復")
 
 function Get-RuntimeIdString {
     param([System.Windows.Automation.AutomationElement]$Element)
@@ -37,9 +112,18 @@ function Get-RuntimeIdString {
 }
 
 function Test-IsForbiddenLabel {
-    param([string]$Text)
-    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
-    $lower = $Text.ToLowerInvariant()
+    param(
+        [string]$Name,
+        [string]$FullText
+    )
+    if (-not [string]::IsNullOrWhiteSpace($Name)) {
+        $trimmed = $Name.Trim().ToLowerInvariant()
+        if ($ForbiddenExactNames -contains $trimmed) {
+            return $true
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($FullText)) { return $false }
+    $lower = $FullText.ToLowerInvariant()
     foreach ($kw in $ForbiddenKeywords) {
         if ($lower.Contains(([string]$kw).ToLowerInvariant())) {
             return $true
@@ -66,14 +150,22 @@ function Get-MatchingWindows {
                 $proc = Get-Process -Id $pidVal -ErrorAction SilentlyContinue
                 $procName = if ($proc) { [string]$proc.ProcessName } else { "" }
 
-                $procHit = ($ProcessPattern -ne "") -and ($procName -match $ProcessPattern)
-                $titleHit = ($TitlePattern -ne "") -and ($title -match $TitlePattern)
-                if ($procHit -or $titleHit) {
+                # Require every non-empty pattern to match (AND logic prevents cross-app false positives).
+                $hasAnyPattern = (-not [string]::IsNullOrEmpty($ProcessPattern)) -or (-not [string]::IsNullOrEmpty($TitlePattern))
+                if (-not $hasAnyPattern) { continue }
+
+                $procOk = [string]::IsNullOrEmpty($ProcessPattern) -or ($procName -match $ProcessPattern)
+                $titleOk = [string]::IsNullOrEmpty($TitlePattern) -or ($title -match $TitlePattern)
+                if ($procOk -and $titleOk) {
+                    $hwnd = [IntPtr]$win.Current.NativeWindowHandle
+                    $isMin = ($hwnd -ne [IntPtr]::Zero) -and [NativeWin32]::IsIconic($hwnd)
                     $matched.Add([pscustomobject]@{
                         Element     = $win
+                        WindowHandle = $hwnd
                         WindowTitle = $title
                         ProcessName = $procName
                         ProcessId   = $pidVal
+                        IsMinimized = [bool]$isMin
                     })
                 }
             } catch {
@@ -111,41 +203,44 @@ function Invoke-MouseClickAt {
         [int]$X,
         [int]$Y
     )
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class NativeInput {
-    [StructLayout(LayoutKind.Sequential)]
-    public struct POINT { public int X; public int Y; }
-
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
-
-    public const int SW_RESTORE = 9;
-    public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
-    public const uint MOUSEEVENTF_LEFTUP = 0x0004;
-}
-"@
     if ($WindowHandle -ne [IntPtr]::Zero) {
-        [void][NativeInput]::ShowWindow($WindowHandle, [NativeInput]::SW_RESTORE)
-        [void][NativeInput]::SetForegroundWindow($WindowHandle)
+        [void][NativeWin32]::ShowWindow($WindowHandle, [NativeWin32]::SW_RESTORE)
+        [void][NativeWin32]::SetForegroundWindow($WindowHandle)
         Start-Sleep -Milliseconds 150
     }
 
-    $prev = New-Object NativeInput+POINT
-    $hasPrev = [NativeInput]::GetCursorPos([ref]$prev)
-    [void][NativeInput]::SetCursorPos($X, $Y)
+    $prev = New-Object NativeWin32+POINT
+    $hasPrev = [NativeWin32]::GetCursorPos([ref]$prev)
+    [void][NativeWin32]::SetCursorPos($X, $Y)
     Start-Sleep -Milliseconds 50
-    [NativeInput]::mouse_event([NativeInput]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+    [NativeWin32]::mouse_event([NativeWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 40
-    [NativeInput]::mouse_event([NativeInput]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+    [NativeWin32]::mouse_event([NativeWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
     if ($hasPrev) {
         Start-Sleep -Milliseconds 50
-        [void][NativeInput]::SetCursorPos($prev.X, $prev.Y)
+        [void][NativeWin32]::SetCursorPos($prev.X, $prev.Y)
     }
+}
+
+function Get-DescendantsWithWake {
+    param(
+        [System.Windows.Automation.AutomationElement]$Element,
+        [IntPtr]$WindowHandle
+    )
+    $descendants = $Element.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition
+    )
+    if ($null -eq $descendants -or $descendants.Count -le 10) {
+        # Wake Electron / Chromium lazy accessibility tree and retry once.
+        [NativeWin32]::WakeChromiumAccessibility($WindowHandle)
+        Start-Sleep -Milliseconds 450
+        $descendants = $Element.FindAll(
+            [System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition
+        )
+    }
+    return $descendants
 }
 
 if ($Action -eq "snapshot") {
@@ -159,11 +254,9 @@ if ($Action -eq "snapshot") {
         $buttons = New-Object System.Collections.Generic.List[object]
 
         try {
-            $descendants = $mw.Element.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition
-            )
-            $limit = [Math]::Min($descendants.Count, $MaxElements)
+            $descendants = Get-DescendantsWithWake -Element $mw.Element -WindowHandle $mw.WindowHandle
+            $count = if ($null -ne $descendants) { $descendants.Count } else { 0 }
+            $limit = [Math]::Min($count, $MaxElements)
 
             for ($i = 0; $i -lt $limit; $i++) {
                 $el = $descendants[$i]
@@ -215,6 +308,7 @@ if ($Action -eq "snapshot") {
             window_title = $mw.WindowTitle
             process_name = $mw.ProcessName
             process_id   = $mw.ProcessId
+            is_minimized = $mw.IsMinimized
             texts        = [string[]]@($texts.ToArray())
             buttons      = [object[]]@($buttons.ToArray())
         })
@@ -252,7 +346,7 @@ if ($Action -eq "invoke") {
                 $btnHelp = [string]$btn.Current.HelpText
                 $btnAutoId = [string]$btn.Current.AutomationId
 
-                if ((Test-IsForbiddenLabel -Text "$btnName $btnHelp $btnAutoId")) {
+                if ((Test-IsForbiddenLabel -Name $btnName -FullText "$btnName $btnHelp $btnAutoId")) {
                     @{ ok = $false; method = ""; button_name = $btnName; error = "Blocked by safety denylist." } | ConvertTo-Json -Compress
                     exit 0
                 }
@@ -276,8 +370,7 @@ if ($Action -eq "invoke") {
                     }
                     $cx = [int]($rect.x + ($rect.width / 2))
                     $cy = [int]($rect.y + ($rect.height / 2))
-                    $hwnd = [IntPtr]$mw.Element.Current.NativeWindowHandle
-                    Invoke-MouseClickAt -WindowHandle $hwnd -X $cx -Y $cy
+                    Invoke-MouseClickAt -WindowHandle $mw.WindowHandle -X $cx -Y $cy
                     @{ ok = $true; method = "mouse_fallback"; button_name = $btnName; error = "" } | ConvertTo-Json -Compress
                     exit 0
                 }

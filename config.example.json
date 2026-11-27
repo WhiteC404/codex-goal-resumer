@@ -1,6 +1,6 @@
 {
-  "process_pattern": "ChatGPT|Codex",
-  "title_pattern": "ChatGPT|Codex",
+  "process_pattern": "^(ChatGPT|Codex)$",
+  "title_pattern": "",
   "poll_interval_seconds": 30,
   "reset_buffer_seconds": 120,
   "fallback_wait_seconds": 600,

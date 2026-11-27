@@ -86,6 +86,7 @@ def _parse_snapshot_payload(payload: dict) -> list[WindowSnapshot]:
                 process_id=int(raw_win.get("process_id") or 0),
                 texts=tuple(str(t) for t in raw_win.get("texts", []) if str(t).strip()),
                 buttons=tuple(buttons),
+                is_minimized=bool(raw_win.get("is_minimized", False)),
             )
         )
     return windows

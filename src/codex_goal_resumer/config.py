@@ -12,8 +12,8 @@ from typing import Any
 class AppConfig:
     """Runtime settings for the Goal resumer watcher."""
 
-    process_pattern: str = "ChatGPT|Codex"
-    title_pattern: str = "ChatGPT|Codex"
+    process_pattern: str = "^(ChatGPT|Codex)$"
+    title_pattern: str = ""
     poll_interval_seconds: int = 30
     reset_buffer_seconds: int = 120
     fallback_wait_seconds: int = 600

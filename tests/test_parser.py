@@ -108,6 +108,26 @@ class ParserTests(unittest.TestCase):
         assert selected is not None
         self.assertEqual(selected.runtime_id, "2")
 
+    def test_never_selects_windows_title_bar_restore_or_caption_buttons(self) -> None:
+        buttons = [
+            UIAButton(runtime_id="1", name="最小化", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="2", name="恢复", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="3", name="关闭", is_enabled=True, supports_invoke=True),
+        ]
+        self.assertTrue(is_forbidden_button(buttons[0]))
+        self.assertTrue(is_forbidden_button(buttons[1]))
+        self.assertTrue(is_forbidden_button(buttons[2]))
+        selected, _ = select_resume_button(buttons)
+        self.assertIsNone(selected)
+
+        # Goal-specific "恢复目标" must still remain selectable.
+        goal_btn = UIAButton(runtime_id="4", name="恢复目标", is_enabled=True, supports_invoke=True)
+        self.assertFalse(is_forbidden_button(goal_btn))
+        selected2, _ = select_resume_button([*buttons, goal_btn])
+        self.assertIsNotNone(selected2)
+        assert selected2 is not None
+        self.assertEqual(selected2.runtime_id, "4")
+
 
 if __name__ == "__main__":
     unittest.main()
