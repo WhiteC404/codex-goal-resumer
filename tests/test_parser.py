@@ -1,0 +1,113 @@
+"""Unit tests for rate-limit parsing and safe Resume Goal button selection."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import datetime
+
+from codex_goal_resumer.parser import (
+    UIAButton,
+    UIARect,
+    is_forbidden_button,
+    parse_limit_status,
+    select_resume_button,
+)
+
+
+class ParserTests(unittest.TestCase):
+    def test_parses_zh_cn_codex_desktop_banner_and_popup(self) -> None:
+        now = datetime(2026, 11, 28, 2, 3, 0)
+        texts = [
+            "你已达到使用上限。升级套餐或充值额度以继续，或在 04:46后重试。",
+            "目标使用受限 繼續自我檢查和迭代，每次迭代前請做好備份和git提交 • 4h 43m 49s",
+            "Codex 和工作使用额度已用完",
+            "你的速率限制将于 04:46 重置。立即升级，或使用一次速率限制重置机会。",
+        ]
+        status = parse_limit_status(texts, now=now)
+        self.assertTrue(status.is_limited)
+        self.assertEqual(status.source, "clock_time")
+        self.assertEqual(status.reset_at, datetime(2026, 11, 28, 4, 46, 0))
+
+    def test_rolls_clock_time_across_midnight(self) -> None:
+        now = datetime(2026, 11, 28, 23, 50, 0)
+        texts = ["你的速率限制将于 04:46 重置。"]
+        status = parse_limit_status(texts, now=now)
+        self.assertTrue(status.is_limited)
+        self.assertEqual(status.reset_at, datetime(2026, 11, 29, 4, 46, 0))
+
+    def test_keeps_recent_past_reset_time_within_grace_window(self) -> None:
+        now = datetime(2026, 11, 28, 4, 50, 0)
+        texts = ["目标使用受限", "你的速率限制将于 04:46 重置。"]
+        status = parse_limit_status(texts, now=now)
+        self.assertTrue(status.is_limited)
+        self.assertEqual(status.reset_at, datetime(2026, 11, 28, 4, 46, 0))
+
+    def test_parses_english_12h_clock_time(self) -> None:
+        now = datetime(2026, 11, 28, 12, 10, 0)
+        texts = ["You've reached your usage limit. Try again at 4:46 PM."]
+        status = parse_limit_status(texts, now=now)
+        self.assertTrue(status.is_limited)
+        self.assertEqual(status.reset_at, datetime(2026, 11, 28, 16, 46, 0))
+
+    def test_does_not_misread_goal_elapsed_runtime_as_reset_countdown(self) -> None:
+        now = datetime(2026, 11, 28, 2, 3, 0)
+        texts = [
+            "目标使用受限 繼續自我檢查和迭代 • 4h 43m 49s",
+        ]
+        status = parse_limit_status(texts, now=now)
+        self.assertTrue(status.is_limited)
+        self.assertIsNone(status.reset_at)
+        self.assertEqual(status.source, "none")
+
+    def test_parses_explicit_relative_reset_duration(self) -> None:
+        now = datetime(2026, 11, 28, 2, 0, 0)
+        texts = ["Goal rate limited. Resets in 2h 15m."]
+        status = parse_limit_status(texts, now=now)
+        self.assertTrue(status.is_limited)
+        self.assertEqual(status.source, "relative_duration")
+        self.assertEqual(status.reset_at, datetime(2026, 11, 28, 4, 15, 0))
+
+    def test_ignores_timestamps_when_not_rate_limited(self) -> None:
+        now = datetime(2026, 11, 28, 2, 0, 0)
+        texts = ["Build finished at 04:46", "Commit pushed successfully"]
+        status = parse_limit_status(texts, now=now)
+        self.assertFalse(status.is_limited)
+        self.assertIsNone(status.reset_at)
+
+    def test_selects_resume_goal_and_blocks_forbidden_buttons(self) -> None:
+        buttons = [
+            UIAButton(runtime_id="1", name="删除目标", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="2", name="重置使用量", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="3", name="升级", is_enabled=True, supports_invoke=True),
+            UIAButton(
+                runtime_id="4",
+                name="继续目标",
+                is_enabled=True,
+                supports_invoke=True,
+                rect=UIARect(100, 200, 32, 32),
+            ),
+            UIAButton(runtime_id="5", name="继续", is_enabled=True, supports_invoke=True),
+        ]
+        self.assertTrue(is_forbidden_button(buttons[0]))
+        self.assertTrue(is_forbidden_button(buttons[1]))
+        self.assertTrue(is_forbidden_button(buttons[2]))
+
+        selected, reason = select_resume_button(buttons)
+        self.assertIsNotNone(selected)
+        assert selected is not None
+        self.assertEqual(selected.runtime_id, "4")
+        self.assertIn("tier-1", reason)
+
+    def test_custom_pattern_still_respects_safety_denylist(self) -> None:
+        buttons = [
+            UIAButton(runtime_id="1", name="重置使用量", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="2", name="Play Goal", is_enabled=True, supports_invoke=True),
+        ]
+        selected, _ = select_resume_button(buttons, custom_pattern="重置|Play")
+        self.assertIsNotNone(selected)
+        assert selected is not None
+        self.assertEqual(selected.runtime_id, "2")
+
+
+if __name__ == "__main__":
+    unittest.main()

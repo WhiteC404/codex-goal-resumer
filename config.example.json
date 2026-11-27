@@ -1,0 +1,15 @@
+{
+  "process_pattern": "ChatGPT|Codex",
+  "title_pattern": "ChatGPT|Codex",
+  "poll_interval_seconds": 30,
+  "reset_buffer_seconds": 120,
+  "fallback_wait_seconds": 600,
+  "min_click_interval_seconds": 180,
+  "post_click_settle_seconds": 20,
+  "max_resumes": 6,
+  "button_name_pattern": null,
+  "allow_mouse_fallback": false,
+  "keep_awake": true,
+  "dry_run": false,
+  "log_file": "logs/resumer.log"
+}

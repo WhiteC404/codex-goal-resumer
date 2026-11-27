@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-goal-resumer"
+version = "0.1.0"
+description = "Lightweight Windows UI Automation watcher that resumes OpenAI Codex / ChatGPT Desktop Goals after 5-hour rate-limit resets."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+codex-goal-resumer = "codex_goal_resumer.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+codex_goal_resumer = ["scripts/*.ps1"]
