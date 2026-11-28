@@ -175,7 +175,7 @@ def run_inspect(cfg: AppConfig, backend: PowerShellUIABackend) -> int:
 
     now = datetime.now()
     for idx, win in enumerate(windows, start=1):
-        status = parse_limit_status(win.texts, now=now)
+        status = parse_limit_status(win.texts, now=now, buttons=win.buttons)
         candidate, reason = select_resume_button(win.buttons, custom_pattern=cfg.button_name_pattern)
 
         print(

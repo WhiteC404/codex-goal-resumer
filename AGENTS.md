@@ -26,7 +26,7 @@
 ## 安全红线（必须遵守）
 
 1. **严禁绕过限额或篡改客户端**：不得修改 ChatGPT / Codex 安装目录文件、不得读取或接触登录凭证/Cookie/Token、不得探测未公开内部端口，只允许通过标准 Windows UI Automation 等待限额自然重置后恢复。
-2. **双端安全黑名单不可削弱**：`src/codex_goal_resumer/parser.py` 中的 `FORBIDDEN_BUTTON_KEYWORDS` / `FORBIDDEN_EXACT_NAMES` 与 `src/codex_goal_resumer/scripts/uia_bridge.ps1` 中的 `$ForbiddenKeywords` / `$ForbiddenExactNames` 必须保持语义同步，始终阻止点击 `重置使用量`、`升级`、`删除`、`充值`、`退出` 以及 Windows 标题栏按钮（`最小化`、`最大化`、`恢复`/`向下还原`、`关闭`），且自定义 `--button-pattern` 不得绕过黑名单。
+2. **双端安全黑名单不可削弱**：`src/codex_goal_resumer/parser.py` 中的 `FORBIDDEN_BUTTON_KEYWORDS` / `FORBIDDEN_EXACT_NAMES` 与 `src/codex_goal_resumer/scripts/uia_bridge.ps1` 中的 `$ForbiddenKeywords` / `$ForbiddenExactNames` 必须保持语义同步，始终阻止点击 `重置使用量`、`升级`、`删除`、`充值`、`退出`、非恢复类 Goal 按钮（`清除目标`、`编辑目标`、`暂停目标`、`进行中的目标`、`目标使用受限`）以及 Windows 标题栏按钮（`最小化`、`最大化`、`恢复`/`向下还原`、`关闭`），且自定义 `--button-pattern` 不得绕过黑名单。
 3. **默认无侵入与严格窗口匹配**：窗口匹配采用 `ProcessPattern` 与 `TitlePattern` 的 **AND** 逻辑（默认 `^(ChatGPT|Codex)$` 仅匹配客户端进程，严禁退回 `OR` 导致误抓浏览器/IDE 窗口）；默认只使用 UIA `InvokePattern`，不得在未显式传入 `--allow-mouse-fallback` 时移动或点击用户鼠标。
 4. **公开仓库隐私红线**：不得提交个人绝对路径（如 `C:\Users\<user>\...`）、本机用户名、私有 IP/主机名、对话日志或本地覆盖配置；`config.local.json`、`logs/`、`*.lock` 必须保持在 [.gitignore](.gitignore) 内。
 
@@ -37,6 +37,7 @@
   - 禁止回退或调用 Windows PowerShell 5.1（`powershell.exe`）；`src/codex_goal_resumer/uia_client.py` 仅解析 `pwsh`，且 `src/codex_goal_resumer/scripts/uia_bridge.ps1` 顶部保留 `#Requires -Version 7.0`。
   - 返回空集合时保留一元逗号 `return ,$matched`，并对 `foreach` 迭代项做 `$null` 判空；输出 JSON 时对空数组显式兜底（如 `{"windows":[]}`），保证序列化结构稳定。
 - **Electron/Chromium 惰性无障碍树唤醒**：当首次 `FindAll(Descendants)` 返回极少节点（`<= 10`）时，`uia_bridge.ps1` 会向目标窗口及其 `Chrome`/`WebView` 子窗口发送 `WM_GETOBJECT`（`OBJID_CLIENT` 与 `UiaRootObjectId`）并执行 `AccessibleObjectFromWindow` 握手，等待 `450ms` 后重扫一次。
+- **实态 Goal 栏优先与精确按钮匹配**：聊天历史中残留的旧限额横幅（如「你已达到使用上限……或稍后再试」）在 Goal 恢复后仍会保留在 DOM 中；当存在 `暂停目标` / `进行中的目标` 且无 `恢复目标` 时，必须判定为运行中（`is_limited=False`）。内置恢复按钮匹配必须使用精确标签匹配（不得子串匹配，防止误命中用户 Goal 提示词本身包含的「继续/繼續」）。
 - **避免误判 Goal 已运行时长**：界面中类似 `目标使用受限 ... • 4h 43m 49s` 的时长是 Goal 已运行时间，**不是**剩余等待时间；相对时长正则仅允许在明确带有重置/重试语义词（如 `resets in`、`后重试`、`后重置`）时生效。
 - **跨午夜与刚过重置点处理**：`resolve_clock_time` 保留 `PAST_GRACE_MINUTES = 15` 宽限窗口，避免刚过重置点（如 `04:46` 重置、当前 `04:49`）被误滚到次日；连续限额状态下由 `GoalResumerRunner` 缓存 `_scheduled_resume_at` 防止长时间停留后误滚。
 
@@ -45,7 +46,7 @@
 每次修改代码后，在仓库根目录执行以下验证：
 
 ```powershell
-# 1. 运行全部单元测试（当前共 18 项）
+# 1. 运行全部单元测试（当前共 20 项）
 $env:PYTHONPATH = "src"
 python -m unittest discover -s tests -v
 

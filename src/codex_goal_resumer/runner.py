@@ -157,12 +157,12 @@ class GoalResumerRunner:
     def _select_active_window(self, windows: list[WindowSnapshot], now: datetime) -> tuple[WindowSnapshot, LimitStatus]:
         """Prefer a window currently showing a rate-limit banner; otherwise return the first window."""
         best_win = windows[0]
-        best_status = parse_limit_status(best_win.texts, now=now)
+        best_status = parse_limit_status(best_win.texts, now=now, buttons=best_win.buttons)
         if best_status.is_limited:
             return best_win, best_status
 
         for win in windows[1:]:
-            status = parse_limit_status(win.texts, now=now)
+            status = parse_limit_status(win.texts, now=now, buttons=win.buttons)
             if status.is_limited:
                 return win, status
         return best_win, best_status

@@ -128,6 +128,54 @@ class ParserTests(unittest.TestCase):
         assert selected2 is not None
         self.assertEqual(selected2.runtime_id, "4")
 
+    def test_running_goal_overrides_stale_history_banner_and_never_matches_goal_prompt_text(self) -> None:
+        now = datetime(2026, 11, 28, 15, 18, 0)
+        texts = [
+            "你已达到使用上限。升级套餐或充值额度以继续，或稍后再试。",
+            "目標已暫停，測試程序與本輪啟動的本機服務皆已停止。",
+        ]
+        buttons = [
+            UIAButton(
+                runtime_id="1",
+                name="进行中的目标 繼續自我檢查和迭代，每次迭代前請做好備份和git提交 7h 9m 55s",
+                is_enabled=True,
+                supports_invoke=True,
+            ),
+            UIAButton(runtime_id="2", name="清除目标", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="3", name="暂停目标", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="4", name="编辑目标", is_enabled=True, supports_invoke=True),
+        ]
+
+        status = parse_limit_status(texts, now=now, buttons=buttons)
+        self.assertFalse(status.is_limited)
+
+        selected, _ = select_resume_button(buttons)
+        self.assertIsNone(selected)
+
+    def test_detects_rate_limit_from_goal_bar_button_when_paused(self) -> None:
+        now = datetime(2026, 11, 28, 2, 22, 0)
+        texts = ["你的速率限制将于 04:46 重置。立即升级，或使用一次速率限制重置机会。"]
+        buttons = [
+            UIAButton(
+                runtime_id="1",
+                name="目标使用受限 繼續自我檢查和迭代 4h 43m 49s",
+                is_enabled=True,
+                supports_invoke=True,
+            ),
+            UIAButton(runtime_id="2", name="清除目标", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="3", name="恢复目标", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="4", name="编辑目标", is_enabled=True, supports_invoke=True),
+        ]
+        status = parse_limit_status(texts, now=now, buttons=buttons)
+        self.assertTrue(status.is_limited)
+        self.assertIn("目标使用受限", status.matched_indicators)
+        self.assertEqual(status.reset_at, datetime(2026, 11, 28, 4, 46, 0))
+
+        selected, _ = select_resume_button(buttons)
+        self.assertIsNotNone(selected)
+        assert selected is not None
+        self.assertEqual(selected.runtime_id, "3")
+
 
 if __name__ == "__main__":
     unittest.main()

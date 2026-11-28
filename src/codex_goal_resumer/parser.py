@@ -24,7 +24,7 @@ LIMIT_INDICATORS: tuple[str, ...] = (
     "limit reached",
 )
 
-# Safety denylist: never click destructive, billing, upgrade, quota-reset, or window-chrome buttons.
+# Safety denylist: never click destructive, billing, upgrade, quota-reset, window-chrome, or non-resume Goal buttons.
 FORBIDDEN_BUTTON_KEYWORDS: tuple[str, ...] = (
     "重置使用量",
     "重置用量",
@@ -40,6 +40,19 @@ FORBIDDEN_BUTTON_KEYWORDS: tuple[str, ...] = (
     "delete",
     "remove",
     "trash",
+    "清除目标",
+    "清除目標",
+    "clear goal",
+    "编辑目标",
+    "編輯目標",
+    "edit goal",
+    "暂停目标",
+    "暫停目標",
+    "pause goal",
+    "进行中的目标",
+    "進行中的目標",
+    "目标使用受限",
+    "目標使用受限",
     "充值",
     "儲值",
     "top up",
@@ -69,7 +82,23 @@ FORBIDDEN_BUTTON_KEYWORDS: tuple[str, ...] = (
 # Exact window-chrome button labels that must never be treated as a Goal resume button.
 FORBIDDEN_EXACT_NAMES: frozenset[str] = frozenset({"恢复", "恢復"})
 
-# Priority tiers for locating the Resume Goal button.
+# Buttons proving a Goal is actively running right now (overrides stale chat-history limit banners).
+RUNNING_GOAL_EXACT_NAMES: frozenset[str] = frozenset({"暂停目标", "暫停目標", "pause goal"})
+RUNNING_GOAL_PREFIXES: tuple[str, ...] = (
+    "进行中的目标",
+    "進行中的目標",
+    "running goal",
+    "active goal",
+)
+
+# Goal-bar button prefixes that directly indicate the Goal is currently rate-limited.
+LIMITED_GOAL_BUTTON_INDICATORS: tuple[str, ...] = (
+    "目标使用受限",
+    "目標使用受限",
+    "goal rate limited",
+)
+
+# Priority tiers for locating the Resume Goal button (matched strictly as exact button labels).
 RESUME_BUTTON_TIERS: tuple[tuple[str, ...], ...] = (
     (
         "继续目标",
@@ -202,11 +231,46 @@ def resolve_clock_time(hour: int, minute: int, ampm: str | None, now: datetime) 
     return candidate
 
 
-def parse_limit_status(texts: Sequence[str], now: datetime | None = None) -> LimitStatus:
-    """Detect whether the desktop UI indicates a Goal/Codex rate limit and parse its reset time."""
+def _has_active_running_goal(buttons: Sequence[UIAButton]) -> bool:
+    """Return True when the live Goal bar shows an actively running Goal and no Resume Goal button."""
+    has_running_signal = False
+    has_resume_goal_btn = False
+    tier1_set = set(RESUME_BUTTON_TIERS[0])
+
+    for btn in buttons:
+        if not btn.is_enabled:
+            continue
+        name_lower = btn.name.strip().lower()
+        help_lower = btn.help_text.strip().lower()
+        if name_lower in tier1_set or help_lower in tier1_set:
+            has_resume_goal_btn = True
+        if name_lower in RUNNING_GOAL_EXACT_NAMES or help_lower in RUNNING_GOAL_EXACT_NAMES:
+            has_running_signal = True
+        if any(name_lower.startswith(prefix) for prefix in RUNNING_GOAL_PREFIXES):
+            has_running_signal = True
+
+    return has_running_signal and not has_resume_goal_btn
+
+
+def parse_limit_status(
+    texts: Sequence[str],
+    now: datetime | None = None,
+    buttons: Sequence[UIAButton] = (),
+) -> LimitStatus:
+    """Detect whether the desktop UI indicates an active Goal/Codex rate limit and parse its reset time."""
+    if buttons and _has_active_running_goal(buttons):
+        return LimitStatus(is_limited=False)
+
     current_time = now or datetime.now()
     matched: list[str] = []
     seen_indicators: set[str] = set()
+
+    for btn in buttons:
+        lowered_btn = f"{btn.name} {btn.help_text}".lower()
+        for indicator in LIMITED_GOAL_BUTTON_INDICATORS:
+            if indicator in lowered_btn and indicator not in seen_indicators:
+                seen_indicators.add(indicator)
+                matched.append(indicator)
 
     for text in texts:
         lowered = text.lower()
@@ -301,12 +365,11 @@ def select_resume_button(
         return None, f"no button matched custom pattern /{custom_pattern}/"
 
     for tier_idx, keywords in enumerate(RESUME_BUTTON_TIERS, start=1):
+        keyword_set = set(keywords)
         for btn in eligible:
-            label = f"{btn.name} {btn.help_text}".strip().lower()
-            if not label:
-                continue
-            for kw in keywords:
-                if kw in label:
-                    return btn, f"matched tier-{tier_idx} keyword '{kw}'"
+            candidates = [p.strip().lower() for p in (btn.name, btn.help_text) if p and p.strip()]
+            for label in candidates:
+                if label in keyword_set:
+                    return btn, f"matched tier-{tier_idx} exact label '{label}'"
 
     return None, "no button matched built-in resume keywords (run --inspect and set --button-pattern if needed)"
