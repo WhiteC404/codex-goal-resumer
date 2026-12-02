@@ -14,7 +14,7 @@
 | 优先无侵入式触发 | 优先调用按钮的 UIA `InvokePattern`（不抢占鼠标光标）；仅在显式开启 `--allow-mouse-fallback` 时才回退到坐标点击。 |
 | 双端高危与标题栏黑名单 | Python 与 PowerShell 双端硬编码拦截 `重置使用量`、`升级`、`删除`、`充值`、`退出` 以及 Windows 标题栏按钮（`最小化`、`最大化`、`恢复`/`向下还原`、`关闭`），防止误触。 |
 | Electron 无障碍树自动唤醒 | 默认严格按进程名 `^(ChatGPT|Codex)$` 匹配（不误抓其他窗口），并在检测到空渲染树时自动发送 `WM_GETOBJECT` / `AccessibleObjectFromWindow` 握手唤醒 Chromium 无障碍树。 |
-| 完备防呆保护 | 支持 `--inspect` 只读探测、`--dry-run` 演练模式、单实例锁、最小点击冷却间隔（默认 `180s`）、最大续跑次数上限（默认 `6` 次）与 `--keep-awake` 防休眠。 |
+| 完备防呆保护 | 支持 `--inspect` 只读探测、`--dry-run` 演练模式、单实例锁、最小点击冷却间隔（默认 `60s`）、单轮重试上限（默认 `5` 次后自动退避）、真正恢复成功才计次与 `--keep-awake` 防休眠。 |
 
 ## 项目结构
 
@@ -78,8 +78,8 @@ python -m codex_goal_resumer --dry-run --once
 ### 4. 第三步：启动持续守护
 
 ```powershell
-# 使用命令行参数启动（防休眠 + 写入本地日志 + 重置后多等 120 秒再点）
-python -m codex_goal_resumer --keep-awake --reset-buffer 120 --max-resumes 6 --log-file logs/resumer.log
+# 使用命令行参数启动（防休眠 + 写入本地日志 + 重置后多等 120 秒再点 + 不限总续跑次数）
+python -m codex_goal_resumer --keep-awake --reset-buffer 120 --max-resumes 0 --log-file logs/resumer.log
 ```
 
 或复制 [config.example.json](config.example.json) 为 `config.local.json`（已被 `.gitignore` 忽略），按需修改后启动：
@@ -100,7 +100,7 @@ python -m codex_goal_resumer --config config.local.json
 | `--button-pattern <regex>` | 内置多语言规则 | 自定义匹配「继续目标」按钮 `Name` / `HelpText` / `AutomationId` 的正则（仍受黑名单保护）。 |
 | `--poll-interval <sec>` | `30` | 轮询间隔（秒），最小 `5`。 |
 | `--reset-buffer <sec>` | `120` | 重置时间点后的额外缓冲秒数，避免时钟偏差提前点击。 |
-| `--max-resumes <n>` | `6` | 最大自动续跑次数（`0` 表示不限制），防止无限空转。 |
+| `--max-resumes <n>` | `0`（不限制） | 最大**已确认成功**自动续跑次数（`0` 表示持续守护不限制，可设为正整数限制轮次）。 |
 | `--allow-mouse-fallback` | 关 | 当按钮不支持 UIA `InvokePattern` 时，允许唤醒窗口并点击按钮中心坐标。 |
 | `--keep-awake` | 关 | 运行期间调用 `SetThreadExecutionState` 阻止系统休眠与息屏（退出自动恢复）。 |
 | `--log-file <path>` | 无 | 输出日志到指定文件。 |

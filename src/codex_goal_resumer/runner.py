@@ -148,11 +148,15 @@ class GoalResumerRunner:
         self._first_limited_at: datetime | None = None
         self._scheduled_resume_at: datetime | None = None
         self._last_raw_reset_text: str | None = None
+        self._awaiting_resume_confirmation = False
+        self._window_click_attempts = 0
 
     def _clear_limit_tracking(self) -> None:
         self._first_limited_at = None
         self._scheduled_resume_at = None
         self._last_raw_reset_text = None
+        self._awaiting_resume_confirmation = False
+        self._window_click_attempts = 0
 
     def _select_active_window(self, windows: list[WindowSnapshot], now: datetime) -> tuple[WindowSnapshot, LimitStatus]:
         """Prefer a window currently showing a rate-limit banner; otherwise return the first window."""
@@ -195,10 +199,17 @@ class GoalResumerRunner:
 
         window, status = self._select_active_window(windows, now)
         if not status.is_limited:
+            confirmed_note = ""
+            if self._awaiting_resume_confirmation:
+                self.resumes_performed += 1
+                confirmed_note = f" (confirmed resume #{self.resumes_performed})"
             self._clear_limit_tracking()
             return CycleResult(
                 action="watching",
-                message=f"Goal running normally on '{window.window_title}' (no rate-limit banner detected).",
+                message=(
+                    f"Goal running normally on '{window.window_title}' "
+                    f"(no rate-limit banner detected){confirmed_note}."
+                ),
                 sleep_seconds=self.config.poll_interval_seconds,
                 limit_status=status,
             )
@@ -221,12 +232,13 @@ class GoalResumerRunner:
         if now < target_at:
             remaining = int((target_at - now).total_seconds())
             next_sleep = max(1, min(self.config.poll_interval_seconds, remaining))
+            raw_hint = f" | raw='{status.raw_reset_text}'" if status.raw_reset_text else ""
             return CycleResult(
                 action="waiting_reset",
                 message=(
                     f"Rate limit active ({', '.join(status.matched_indicators)}). "
                     f"Scheduled resume at {target_at.strftime('%Y-%m-%d %H:%M:%S')} "
-                    f"({remaining}s remaining)."
+                    f"({remaining}s remaining){raw_hint}."
                 ),
                 sleep_seconds=next_sleep,
                 limit_status=status,
@@ -241,6 +253,21 @@ class GoalResumerRunner:
                 sleep_seconds=0,
                 limit_status=status,
                 target_resume_at=target_at,
+            )
+
+        if self._window_click_attempts >= self.config.max_retries_per_window:
+            # Back off after repeated unconfirmed clicks in the same limit window.
+            self._window_click_attempts = 0
+            self._scheduled_resume_at = now + timedelta(seconds=self.config.fallback_wait_seconds)
+            return CycleResult(
+                action="waiting_reset",
+                message=(
+                    f"Goal still rate-limited after {self.config.max_retries_per_window} click attempts; "
+                    f"backing off until {self._scheduled_resume_at.strftime('%Y-%m-%d %H:%M:%S')}."
+                ),
+                sleep_seconds=min(self.config.poll_interval_seconds, self.config.fallback_wait_seconds),
+                limit_status=status,
+                target_resume_at=self._scheduled_resume_at,
             )
 
         if self._last_click_at is not None:
@@ -312,15 +339,19 @@ class GoalResumerRunner:
                 button=button,
             )
 
-        self.resumes_performed += 1
+        # Keep _scheduled_resume_at intact until the next poll confirms the Goal actually resumed,
+        # so if Click #1 only dismissed the quota card, Click #2 retries after min_click_interval_seconds
+        # instead of falling back to a 600s wait or double-counting resumes_performed.
         self._last_click_at = now
-        self._clear_limit_tracking()
+        self._awaiting_resume_confirmation = True
+        self._window_click_attempts += 1
         return CycleResult(
             action="resumed",
             message=(
-                f"Resumed Goal via {invoke_res.method} on button "
+                f"Invoked Resume Goal via {invoke_res.method} on button "
                 f"'{invoke_res.button_name or button.searchable_label}' "
-                f"({reason}; total resumes: {self.resumes_performed})."
+                f"({reason}; attempt {self._window_click_attempts}/{self.config.max_retries_per_window}, "
+                f"confirmed resumes so far: {self.resumes_performed})."
             ),
             sleep_seconds=max(self.config.post_click_settle_seconds, 5),
             limit_status=status,

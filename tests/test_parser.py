@@ -176,6 +176,32 @@ class ParserTests(unittest.TestCase):
         assert selected is not None
         self.assertEqual(selected.runtime_id, "3")
 
+    def test_ignores_stray_clock_times_in_chat_history_and_prefers_bottom_quota_popup(self) -> None:
+        now = datetime(2026, 11, 29, 6, 21, 0)
+        buttons = [
+            UIAButton(runtime_id="1", name="目标使用受限 迭代 5h 0m", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="2", name="恢复目标", is_enabled=True, supports_invoke=True),
+        ]
+
+        # Stray chat history timestamp with no reset context must NEVER produce a 17-hour wait.
+        stray_only = [
+            "在 23:46 完成了上一轮备份，at 23:46 ran tests",
+            "你已达到使用上限。升级套餐或充值额度以继续，或稍后再试。",
+        ]
+        s1 = parse_limit_status(stray_only, now=now, buttons=buttons)
+        self.assertTrue(s1.is_limited)
+        self.assertIsNone(s1.reset_at)
+
+        # When bottom quota popup is present alongside an older reset message above, bottom wins.
+        with_popup = [
+            "你的速率限制将于 23:46 重置。",
+            "在 23:46 完成了上一轮备份",
+            "你的速率限制将于 11:20 重置。立即升级，或使用一次速率限制重置机会。",
+        ]
+        s2 = parse_limit_status(with_popup, now=now, buttons=buttons)
+        self.assertTrue(s2.is_limited)
+        self.assertEqual(s2.reset_at, datetime(2026, 11, 29, 11, 20, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,8 @@
   - 返回空集合时保留一元逗号 `return ,$matched`，并对 `foreach` 迭代项做 `$null` 判空；输出 JSON 时对空数组显式兜底（如 `{"windows":[]}`），保证序列化结构稳定。
 - **Electron/Chromium 惰性无障碍树唤醒**：当首次 `FindAll(Descendants)` 返回极少节点（`<= 10`）时，`uia_bridge.ps1` 会向目标窗口及其 `Chrome`/`WebView` 子窗口发送 `WM_GETOBJECT`（`OBJID_CLIENT` 与 `UiaRootObjectId`）并执行 `AccessibleObjectFromWindow` 握手，等待 `450ms` 后重扫一次。
 - **实态 Goal 栏优先与精确按钮匹配**：聊天历史中残留的旧限额横幅（如「你已达到使用上限……或稍后再试」）在 Goal 恢复后仍会保留在 DOM 中；当存在 `暂停目标` / `进行中的目标` 且无 `恢复目标` 时，必须判定为运行中（`is_limited=False`）。内置恢复按钮匹配必须使用精确标签匹配（不得子串匹配，防止误命中用户 Goal 提示词本身包含的「继续/繼續」）。
+- **自底向上解析重置时间与防聊天记录干扰**：`parse_limit_status` 必须按 DOM 逆序（底部最新弹窗优先）扫描，且时钟时间提取仅允许在包含重置/限额上下文词（`RESET_TIME_CONTEXT_KEYWORDS`）的文本中进行，绝不匹配聊天正文里孤立的 `在 HH:MM` / `at HH:MM`。
+- **确认恢复才计次与单轮快速重试**：点击「恢复目标」后须在后续轮询确认退出受限状态进入 `watching` 才累加 `resumes_performed`；若首击仅关闭了额度弹窗且 Goal 仍处于 `目标使用受限`，保留原排程并在 `min_click_interval_seconds`（默认 `60s`）后快速重试，超过 `max_retries_per_window`（默认 `5` 次）后自动退避 `fallback_wait_seconds`。
 - **避免误判 Goal 已运行时长**：界面中类似 `目标使用受限 ... • 4h 43m 49s` 的时长是 Goal 已运行时间，**不是**剩余等待时间；相对时长正则仅允许在明确带有重置/重试语义词（如 `resets in`、`后重试`、`后重置`）时生效。
 - **跨午夜与刚过重置点处理**：`resolve_clock_time` 保留 `PAST_GRACE_MINUTES = 15` 宽限窗口，避免刚过重置点（如 `04:46` 重置、当前 `04:49`）被误滚到次日；连续限额状态下由 `GoalResumerRunner` 缓存 `_scheduled_resume_at` 防止长时间停留后误滚。
 
@@ -46,7 +48,7 @@
 每次修改代码后，在仓库根目录执行以下验证：
 
 ```powershell
-# 1. 运行全部单元测试（当前共 20 项）
+# 1. 运行全部单元测试（当前共 23 项）
 $env:PYTHONPATH = "src"
 python -m unittest discover -s tests -v
 

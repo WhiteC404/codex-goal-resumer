@@ -92,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-resumes",
         type=int,
         default=None,
-        help="Maximum automatic resumes before exiting; 0 means unlimited (default: 6).",
+        help="Maximum confirmed automatic resumes before exiting; 0 means unlimited (default: 0).",
     )
     parser.add_argument(
         "--allow-mouse-fallback",

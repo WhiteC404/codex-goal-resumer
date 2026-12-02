@@ -17,9 +17,10 @@ class AppConfig:
     poll_interval_seconds: int = 30
     reset_buffer_seconds: int = 120
     fallback_wait_seconds: int = 600
-    min_click_interval_seconds: int = 180
+    min_click_interval_seconds: int = 60
     post_click_settle_seconds: int = 20
-    max_resumes: int = 6
+    max_retries_per_window: int = 5
+    max_resumes: int = 0
     button_name_pattern: str | None = None
     allow_mouse_fallback: bool = False
     keep_awake: bool = False
@@ -40,6 +41,8 @@ class AppConfig:
             raise ValueError("min_click_interval_seconds must be >= 10")
         if self.post_click_settle_seconds < 0:
             raise ValueError("post_click_settle_seconds must be >= 0")
+        if self.max_retries_per_window < 1:
+            raise ValueError("max_retries_per_window must be >= 1")
         if self.max_resumes < 0:
             raise ValueError("max_resumes must be >= 0 (0 means unlimited)")
         if self.max_elements < 100:

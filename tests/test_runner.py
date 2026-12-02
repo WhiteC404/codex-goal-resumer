@@ -91,12 +91,49 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(r2.action, "waiting_reset")
         self.assertEqual(backend.invoked_runtime_ids, [])
 
-        # At 04:48 (buffer reached)
+        # At 04:48 (buffer reached) -> invokes button; resume count confirmed once Goal leaves limited state
         clock.advance(60)
         r3 = runner.run_cycle()
         self.assertEqual(r3.action, "resumed")
         self.assertEqual(backend.invoked_runtime_ids, ["20"])
+        self.assertEqual(runner.resumes_performed, 0)
+
+        # Next poll sees Goal actively running -> confirmed resume #1
+        backend.windows = [self._running_window()]
+        clock.advance(20)
+        r4 = runner.run_cycle()
+        self.assertEqual(r4.action, "watching")
         self.assertEqual(runner.resumes_performed, 1)
+
+    def _running_window(self) -> WindowSnapshot:
+        return WindowSnapshot(
+            window_title="ChatGPT",
+            process_name="ChatGPT",
+            process_id=1234,
+            texts=("你已达到使用上限。升级套餐或充值额度以继续，或稍后再试。",),
+            buttons=(
+                UIAButton(runtime_id="1", name="进行中的目标 繼續自我檢查 5h 0m", is_enabled=True, supports_invoke=True),
+                UIAButton(runtime_id="2", name="暂停目标", is_enabled=True, supports_invoke=True),
+            ),
+        )
+
+    def _limited_without_popup_window(self) -> WindowSnapshot:
+        return WindowSnapshot(
+            window_title="ChatGPT",
+            process_name="ChatGPT",
+            process_id=1234,
+            texts=("你已达到使用上限。升级套餐或充值额度以继续，或稍后再试。",),
+            buttons=(
+                UIAButton(runtime_id="1", name="目标使用受限 繼續自我檢查 5h 0m", is_enabled=True, supports_invoke=True),
+                UIAButton(
+                    runtime_id="20",
+                    name="恢复目标",
+                    is_enabled=True,
+                    supports_invoke=True,
+                    rect=UIARect(800, 300, 28, 28),
+                ),
+            ),
+        )
 
     def test_dry_run_never_invokes_backend(self) -> None:
         clock = FakeClock(datetime(2026, 11, 28, 4, 49, 0))
@@ -112,18 +149,81 @@ class RunnerTests(unittest.TestCase):
     def test_respects_min_click_interval_and_max_resumes(self) -> None:
         clock = FakeClock(datetime(2026, 11, 28, 4, 49, 0))
         backend = FakeBackend([self._limited_window()])
-        cfg = AppConfig(reset_buffer_seconds=60, min_click_interval_seconds=180, max_resumes=1)
+        cfg = AppConfig(reset_buffer_seconds=60, min_click_interval_seconds=60, max_resumes=1)
         runner = GoalResumerRunner(cfg, backend, clock=clock, sleeper=lambda _: None)
 
         r1 = runner.run_cycle()
         self.assertEqual(r1.action, "resumed")
+
+        # Transition to running confirms resume #1
+        backend.windows = [self._running_window()]
+        clock.advance(20)
+        self.assertEqual(runner.run_cycle().action, "watching")
         self.assertEqual(runner.resumes_performed, 1)
 
-        # Immediately still showing limit -> max_resumes reached
-        clock.advance(10)
+        # Next rate-limit cycle hits max_resumes=1
+        backend.windows = [self._limited_window()]
+        clock.advance(60)
         r2 = runner.run_cycle()
         self.assertEqual(r2.action, "max_resumes_reached")
         self.assertEqual(len(backend.invoked_runtime_ids), 1)
+
+    def test_unconfirmed_first_click_retries_fast_even_if_popup_disappears_and_counts_once(self) -> None:
+        clock = FakeClock(datetime(2026, 12, 2, 18, 6, 0))
+        win = WindowSnapshot(
+            window_title="ChatGPT",
+            process_name="ChatGPT",
+            process_id=1234,
+            texts=("你的速率限制将于 18:04 重置。",),
+            buttons=(
+                UIAButton(runtime_id="1", name="目标使用受限 迭代 5h", is_enabled=True, supports_invoke=True),
+                UIAButton(runtime_id="20", name="恢复目标", is_enabled=True, supports_invoke=True),
+            ),
+        )
+        backend = FakeBackend([win])
+        cfg = AppConfig(reset_buffer_seconds=120, min_click_interval_seconds=60, fallback_wait_seconds=600, max_resumes=3)
+        runner = GoalResumerRunner(cfg, backend, clock=clock, sleeper=lambda _: None)
+
+        # Click #1 only dismisses popup; Goal remains limited without popup.
+        self.assertEqual(runner.run_cycle().action, "resumed")
+        self.assertEqual(runner.resumes_performed, 0)
+
+        backend.windows = [self._limited_without_popup_window()]
+        clock.advance(20)
+        # Must hit short click_cooldown (60s), NOT 600s fallback wait.
+        r_cool = runner.run_cycle()
+        self.assertEqual(r_cool.action, "click_cooldown")
+
+        clock.advance(45)
+        # Click #2 fires after 65s total and actually resumes the Goal.
+        self.assertEqual(runner.run_cycle().action, "resumed")
+        self.assertEqual(len(backend.invoked_runtime_ids), 2)
+
+        backend.windows = [self._running_window()]
+        clock.advance(20)
+        self.assertEqual(runner.run_cycle().action, "watching")
+        # Both clicks belong to a single reset cycle -> confirmed resumes == 1.
+        self.assertEqual(runner.resumes_performed, 1)
+
+    def test_backs_off_after_max_retries_per_window(self) -> None:
+        clock = FakeClock(datetime(2026, 11, 28, 4, 49, 0))
+        backend = FakeBackend([self._limited_window()])
+        cfg = AppConfig(
+            reset_buffer_seconds=60,
+            min_click_interval_seconds=10,
+            max_retries_per_window=2,
+            fallback_wait_seconds=600,
+            max_resumes=0,
+        )
+        runner = GoalResumerRunner(cfg, backend, clock=clock, sleeper=lambda _: None)
+
+        self.assertEqual(runner.run_cycle().action, "resumed")
+        clock.advance(15)
+        self.assertEqual(runner.run_cycle().action, "resumed")
+        clock.advance(15)
+        r_backoff = runner.run_cycle()
+        self.assertEqual(r_backoff.action, "waiting_reset")
+        self.assertEqual(len(backend.invoked_runtime_ids), 2)
 
     def test_click_cooldown_prevents_spam_clicks(self) -> None:
         clock = FakeClock(datetime(2026, 11, 28, 4, 49, 0))

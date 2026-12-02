@@ -118,13 +118,38 @@ RESUME_BUTTON_TIERS: tuple[tuple[str, ...], ...] = (
     ),
 )
 
-# Clock-time patterns paired with reset/retry phrasing (CN / TW / EN).
+# Context keywords required inside a text snippet before extracting a clock time from it.
+RESET_TIME_CONTEXT_KEYWORDS: tuple[str, ...] = (
+    "重置",
+    "重试",
+    "重試",
+    "恢复",
+    "恢復",
+    "速率限制",
+    "使用上限",
+    "额度",
+    "額度",
+    "reset",
+    "try again",
+    "available",
+    "rate limit",
+    "usage limit",
+    "quota",
+)
+
+# Clock-time patterns paired with explicit reset/retry phrasing (CN / TW / EN).
 _CLOCK_TIME_PATTERNS: tuple[re.Pattern[str], ...] = (
-    # e.g. "在 04:46后重试", "将于 04:46 重置", "將於 04:46 重置", "在 04:46 后恢复"
+    # e.g. "将于 04:46 重置", "在 04:46后重试", "將於 04:46 恢復"
     re.compile(
-        r"(?:将于|將於|在|until|after|at|resets?\s+at|try\s+again\s+at|available\s+at)\s*"
-        r"(?P<hour>\d{1,2})[:：](?P<minute>\d{2})\s*(?P<ampm>AM|PM|am|pm)?"
-        r"(?:\s*(?:后重试|後重試|重置|后恢复|後恢復|后继续|後繼續))?",
+        r"(?:将于|將於|在)\s*"
+        r"(?P<hour>\d{1,2})[:：](?P<minute>\d{2})\s*(?P<ampm>AM|PM|am|pm)?\s*"
+        r"(?:后重试|後重試|重置|后恢复|後恢復|后继续|後繼續)",
+        re.IGNORECASE,
+    ),
+    # e.g. "resets at 04:46", "try again at 4:46 PM", "available at 04:46"
+    re.compile(
+        r"(?:resets?\s+at|try\s+again\s+at|available\s+at|until)\s*"
+        r"(?P<hour>\d{1,2})[:：](?P<minute>\d{2})\s*(?P<ampm>AM|PM|am|pm)?",
         re.IGNORECASE,
     ),
     # e.g. "04:46 重置", "04:46后重试", "4:46 AM reset"
@@ -282,8 +307,14 @@ def parse_limit_status(
     if not matched:
         return LimitStatus(is_limited=False)
 
-    # 1. Prefer explicit clock time (e.g. "04:46").
-    for text in texts:
+    # Scan bottom-up (newest DOM nodes first) so live quota banners/popups beat older chat messages.
+    reversed_texts = list(reversed(texts))
+
+    # 1. Prefer explicit clock time inside snippets that carry reset/limit context.
+    for text in reversed_texts:
+        lowered_text = text.lower()
+        if not any(ctx in lowered_text for ctx in RESET_TIME_CONTEXT_KEYWORDS):
+            continue
         for pattern in _CLOCK_TIME_PATTERNS:
             m = pattern.search(text)
             if not m:
@@ -304,7 +335,7 @@ def parse_limit_status(
                 )
 
     # 2. Fall back to explicit relative countdown tied to reset wording.
-    for text in texts:
+    for text in reversed_texts:
         for pattern in _RELATIVE_DURATION_PATTERNS:
             m = pattern.search(text)
             if not m:
