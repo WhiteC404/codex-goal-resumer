@@ -7,10 +7,12 @@
   "min_click_interval_seconds": 60,
   "post_click_settle_seconds": 20,
   "max_retries_per_window": 5,
+  "max_reset_horizon_hours": 6.5,
   "max_resumes": 0,
   "button_name_pattern": null,
   "allow_mouse_fallback": false,
   "keep_awake": true,
+  "keep_display_awake": false,
   "dry_run": false,
   "log_file": "logs/resumer.log"
 }

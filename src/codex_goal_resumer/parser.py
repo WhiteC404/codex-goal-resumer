@@ -51,6 +51,9 @@ FORBIDDEN_BUTTON_KEYWORDS: tuple[str, ...] = (
     "pause goal",
     "进行中的目标",
     "進行中的目標",
+    "已暂停的目标",
+    "已暫停的目標",
+    "paused goal",
     "目标使用受限",
     "目標使用受限",
     "充值",
@@ -281,6 +284,7 @@ def parse_limit_status(
     texts: Sequence[str],
     now: datetime | None = None,
     buttons: Sequence[UIAButton] = (),
+    max_reset_horizon_hours: float = 6.5,
 ) -> LimitStatus:
     """Detect whether the desktop UI indicates an active Goal/Codex rate limit and parse its reset time."""
     if buttons and _has_active_running_goal(buttons):
@@ -309,6 +313,7 @@ def parse_limit_status(
 
     # Scan bottom-up (newest DOM nodes first) so live quota banners/popups beat older chat messages.
     reversed_texts = list(reversed(texts))
+    stale_clock_text: str | None = None
 
     # 1. Prefer explicit clock time inside snippets that carry reset/limit context.
     for text in reversed_texts:
@@ -326,6 +331,13 @@ def parse_limit_status(
                 now=current_time,
             )
             if reset_dt is not None:
+                # Guard against stale cached clock times (e.g. 04:08 seen at 10:13 rolling over ~18h).
+                if max_reset_horizon_hours > 0 and (
+                    reset_dt - current_time > timedelta(hours=max_reset_horizon_hours)
+                ):
+                    if stale_clock_text is None:
+                        stale_clock_text = text.strip()
+                    continue
                 return LimitStatus(
                     is_limited=True,
                     matched_indicators=tuple(matched),
@@ -352,6 +364,15 @@ def parse_limit_status(
                     raw_reset_text=text.strip(),
                     source="relative_duration",
                 )
+
+    if stale_clock_text is not None:
+        return LimitStatus(
+            is_limited=True,
+            matched_indicators=tuple(matched),
+            reset_at=None,
+            raw_reset_text=stale_clock_text,
+            source="stale_clock_time",
+        )
 
     return LimitStatus(
         is_limited=True,

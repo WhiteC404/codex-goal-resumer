@@ -94,18 +94,23 @@ class InstanceLock:
 
 
 class KeepAwakeGuard:
-    """Prevents Windows system sleep / display timeout while waiting for quota reset."""
+    """Prevents Windows system sleep (and optionally display sleep) while waiting for quota reset."""
 
-    def __init__(self, enabled: bool) -> None:
-        self.enabled = enabled and sys.platform == "win32"
+    def __init__(self, enabled: bool, keep_display: bool = False) -> None:
+        self.enabled = (enabled or keep_display) and sys.platform == "win32"
+        self.keep_display = keep_display
 
     def __enter__(self) -> KeepAwakeGuard:
         if self.enabled:
+            flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+            if self.keep_display:
+                flags |= ES_DISPLAY_REQUIRED
             try:
-                ctypes.windll.kernel32.SetThreadExecutionState(
-                    ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
-                )
-                logger.info("Keep-awake enabled (system sleep & display sleep suppressed).")
+                ctypes.windll.kernel32.SetThreadExecutionState(flags)
+                if self.keep_display:
+                    logger.info("Keep-awake enabled (system sleep & display sleep suppressed).")
+                else:
+                    logger.info("Keep-awake enabled (system sleep suppressed; display can turn off normally).")
             except Exception as exc:  # pragma: no cover - platform API guard
                 logger.warning("Failed to enable keep-awake: %s", exc)
         return self
@@ -150,6 +155,8 @@ class GoalResumerRunner:
         self._last_raw_reset_text: str | None = None
         self._awaiting_resume_confirmation = False
         self._window_click_attempts = 0
+        self._scheduled_from_popup = False
+        self._popup_missing_polls = 0
 
     def _clear_limit_tracking(self) -> None:
         self._first_limited_at = None
@@ -157,16 +164,28 @@ class GoalResumerRunner:
         self._last_raw_reset_text = None
         self._awaiting_resume_confirmation = False
         self._window_click_attempts = 0
+        self._scheduled_from_popup = False
+        self._popup_missing_polls = 0
 
     def _select_active_window(self, windows: list[WindowSnapshot], now: datetime) -> tuple[WindowSnapshot, LimitStatus]:
         """Prefer a window currently showing a rate-limit banner; otherwise return the first window."""
         best_win = windows[0]
-        best_status = parse_limit_status(best_win.texts, now=now, buttons=best_win.buttons)
+        best_status = parse_limit_status(
+            best_win.texts,
+            now=now,
+            buttons=best_win.buttons,
+            max_reset_horizon_hours=self.config.max_reset_horizon_hours,
+        )
         if best_status.is_limited:
             return best_win, best_status
 
         for win in windows[1:]:
-            status = parse_limit_status(win.texts, now=now, buttons=win.buttons)
+            status = parse_limit_status(
+                win.texts,
+                now=now,
+                buttons=win.buttons,
+                max_reset_horizon_hours=self.config.max_reset_horizon_hours,
+            )
             if status.is_limited:
                 return win, status
         return best_win, best_status
@@ -198,6 +217,16 @@ class GoalResumerRunner:
             )
 
         window, status = self._select_active_window(windows, now)
+        if not window.buttons and len(window.texts) <= 1:
+            return CycleResult(
+                action="uia_empty",
+                message=(
+                    f"Matched window '{window.window_title}' exposed no UI buttons "
+                    f"(Minimized={window.is_minimized}); skipping state change."
+                ),
+                sleep_seconds=self.config.poll_interval_seconds,
+            )
+
         if not status.is_limited:
             confirmed_note = ""
             if self._awaiting_resume_confirmation:
@@ -214,25 +243,47 @@ class GoalResumerRunner:
                 limit_status=status,
             )
 
-        # Rate limit detected. Establish or preserve the target resume timestamp.
+        # Rate limit or paused Goal detected. Establish or update the target resume timestamp.
         if self._first_limited_at is None:
             self._first_limited_at = now
 
         if status.reset_at is not None:
+            self._popup_missing_polls = 0
             candidate_target = status.reset_at + timedelta(seconds=self.config.reset_buffer_seconds)
             if self._scheduled_resume_at is None or status.raw_reset_text != self._last_raw_reset_text:
                 self._scheduled_resume_at = candidate_target
                 self._last_raw_reset_text = status.raw_reset_text
-        elif self._scheduled_resume_at is None:
-            self._scheduled_resume_at = self._first_limited_at + timedelta(
-                seconds=self.config.fallback_wait_seconds
-            )
+                self._scheduled_from_popup = True
+        else:
+            # If a previously captured long popup countdown disappears for 2 consecutive polls
+            # while the Resume button is still available, release the stale schedule to probe now.
+            if self._scheduled_from_popup and self._scheduled_resume_at is not None and now < self._scheduled_resume_at:
+                self._popup_missing_polls += 1
+                if self._popup_missing_polls >= 2:
+                    self._scheduled_resume_at = now
+                    self._scheduled_from_popup = False
+                    self._last_raw_reset_text = None
+            elif self._scheduled_resume_at is None:
+                # Stale cached clock time (already past) or paused Goal without active quota card:
+                # wait a short grace interval instead of sleeping 10 minutes or 18 hours.
+                wait_sec = (
+                    self.config.min_click_interval_seconds
+                    if status.source == "stale_clock_time"
+                    else min(self.config.min_click_interval_seconds, self.config.fallback_wait_seconds)
+                )
+                self._scheduled_resume_at = self._first_limited_at + timedelta(seconds=wait_sec)
+                self._scheduled_from_popup = False
 
         target_at = self._scheduled_resume_at
         if now < target_at:
             remaining = int((target_at - now).total_seconds())
             next_sleep = max(1, min(self.config.poll_interval_seconds, remaining))
-            raw_hint = f" | raw='{status.raw_reset_text}'" if status.raw_reset_text else ""
+            if status.source == "stale_clock_time" and status.raw_reset_text:
+                raw_hint = f" | ignored_stale_raw='{status.raw_reset_text}'"
+            elif status.raw_reset_text:
+                raw_hint = f" | raw='{status.raw_reset_text}'"
+            else:
+                raw_hint = ""
             return CycleResult(
                 action="waiting_reset",
                 message=(
@@ -361,7 +412,7 @@ class GoalResumerRunner:
 
     def run_forever(self, once: bool = False) -> int:
         lock_path = Path(self.config.lock_file) if self.config.lock_file else None
-        with InstanceLock(lock_path), KeepAwakeGuard(self.config.keep_awake):
+        with InstanceLock(lock_path), KeepAwakeGuard(self.config.keep_awake, self.config.keep_display_awake):
             logger.info(
                 "Started codex-goal-resumer (poll=%ss, buffer=%ss, max_resumes=%s, dry_run=%s).",
                 self.config.poll_interval_seconds,
@@ -372,7 +423,7 @@ class GoalResumerRunner:
             try:
                 while True:
                     result = self.run_cycle()
-                    if result.action in ("uia_error", "invoke_failed", "button_not_found"):
+                    if result.action in ("uia_error", "uia_empty", "invoke_failed", "button_not_found"):
                         logger.warning("[%s] %s", result.action, result.message)
                     else:
                         logger.info("[%s] %s", result.action, result.message)

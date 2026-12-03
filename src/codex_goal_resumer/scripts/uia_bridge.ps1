@@ -97,6 +97,7 @@ $ForbiddenKeywords = @(
     "编辑目标", "編輯目標", "edit goal",
     "暂停目标", "暫停目標", "pause goal",
     "进行中的目标", "進行中的目標",
+    "已暂停的目标", "已暫停的目標", "paused goal",
     "目标使用受限", "目標使用受限",
     "充值", "儲值", "top up", "add credits", "buy", "purchase", "billing",
     "cancel", "取消", "close", "关闭", "關閉",

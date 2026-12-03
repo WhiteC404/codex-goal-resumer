@@ -225,6 +225,53 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(r_backoff.action, "waiting_reset")
         self.assertEqual(len(backend.invoked_runtime_ids), 2)
 
+    def test_releases_long_wait_when_quota_popup_disappears_for_two_polls(self) -> None:
+        clock = FakeClock(datetime(2026, 12, 3, 10, 0, 0))
+        popup_win = WindowSnapshot(
+            window_title="ChatGPT",
+            process_name="ChatGPT",
+            process_id=1234,
+            texts=("你的速率限制将于 14:00 重置。",),
+            buttons=(
+                UIAButton(runtime_id="1", name="目标使用受限 迭代 5h", is_enabled=True, supports_invoke=True),
+                UIAButton(runtime_id="20", name="恢复目标", is_enabled=True, supports_invoke=True),
+            ),
+        )
+        backend = FakeBackend([popup_win])
+        cfg = AppConfig(reset_buffer_seconds=120, min_click_interval_seconds=60)
+        runner = GoalResumerRunner(cfg, backend, clock=clock, sleeper=lambda _: None)
+
+        # Initial poll schedules 14:02
+        r1 = runner.run_cycle()
+        self.assertEqual(r1.action, "waiting_reset")
+        self.assertEqual(r1.target_resume_at, datetime(2026, 12, 3, 14, 2, 0))
+
+        # Popup vanishes while Goal stays paused with "恢复目标"
+        backend.windows = [self._limited_without_popup_window()]
+        clock.advance(30)
+        self.assertEqual(runner.run_cycle().action, "waiting_reset")  # 1st missing poll keeps schedule
+
+        clock.advance(30)
+        # 2nd consecutive missing poll releases stale schedule and triggers resume immediately
+        r3 = runner.run_cycle()
+        self.assertEqual(r3.action, "resumed")
+        self.assertEqual(backend.invoked_runtime_ids, ["20"])
+
+    def test_empty_uia_snapshot_does_not_falsely_report_watching(self) -> None:
+        clock = FakeClock(datetime(2026, 12, 3, 4, 15, 0))
+        empty_win = WindowSnapshot(
+            window_title="ChatGPT",
+            process_name="ChatGPT",
+            process_id=1234,
+            texts=("ChatGPT",),
+            buttons=(),
+            is_minimized=False,
+        )
+        backend = FakeBackend([empty_win])
+        runner = GoalResumerRunner(AppConfig(), backend, clock=clock, sleeper=lambda _: None)
+        res = runner.run_cycle()
+        self.assertEqual(res.action, "uia_empty")
+
     def test_click_cooldown_prevents_spam_clicks(self) -> None:
         clock = FakeClock(datetime(2026, 11, 28, 4, 49, 0))
         backend = FakeBackend([self._limited_window()])

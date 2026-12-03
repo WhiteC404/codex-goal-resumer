@@ -202,6 +202,28 @@ class ParserTests(unittest.TestCase):
         self.assertTrue(s2.is_limited)
         self.assertEqual(s2.reset_at, datetime(2026, 11, 29, 11, 20, 0))
 
+    def test_ignores_stale_cached_clock_time_rolling_18_hours_to_tomorrow(self) -> None:
+        # Exact reproduction of 2026-12-03 10:13 seeing stale 04:08 popup from the prior window.
+        now = datetime(2026, 12, 3, 10, 13, 35)
+        texts = [
+            "你已达到使用上限。升级套餐或充值额度以继续，或稍后再试。",
+            "你的速率限制将于 04:08 重置。立即升级，或使用一次速率限制重置机会。",
+        ]
+        buttons = [
+            UIAButton(runtime_id="1", name="已暂停的目标 繼續自我檢查和迭代 14h 28m 43s", is_enabled=True, supports_invoke=True),
+            UIAButton(runtime_id="2", name="恢复目标", is_enabled=True, supports_invoke=True),
+        ]
+        status = parse_limit_status(texts, now=now, buttons=buttons)
+        self.assertTrue(status.is_limited)
+        self.assertIsNone(status.reset_at)
+        self.assertEqual(status.source, "stale_clock_time")
+
+        self.assertTrue(is_forbidden_button(buttons[0]))
+        selected, _ = select_resume_button(buttons)
+        self.assertIsNotNone(selected)
+        assert selected is not None
+        self.assertEqual(selected.runtime_id, "2")
+
 
 if __name__ == "__main__":
     unittest.main()

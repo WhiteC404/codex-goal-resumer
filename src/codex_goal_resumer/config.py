@@ -20,10 +20,12 @@ class AppConfig:
     min_click_interval_seconds: int = 60
     post_click_settle_seconds: int = 20
     max_retries_per_window: int = 5
+    max_reset_horizon_hours: float = 6.5
     max_resumes: int = 0
     button_name_pattern: str | None = None
     allow_mouse_fallback: bool = False
     keep_awake: bool = False
+    keep_display_awake: bool = False
     dry_run: bool = False
     max_elements: int = 2500
     uia_timeout_seconds: int = 20
@@ -43,6 +45,8 @@ class AppConfig:
             raise ValueError("post_click_settle_seconds must be >= 0")
         if self.max_retries_per_window < 1:
             raise ValueError("max_retries_per_window must be >= 1")
+        if self.max_reset_horizon_hours < 0:
+            raise ValueError("max_reset_horizon_hours must be >= 0 (0 disables horizon guard)")
         if self.max_resumes < 0:
             raise ValueError("max_resumes must be >= 0 (0 means unlimited)")
         if self.max_elements < 100:

@@ -102,13 +102,14 @@ python -m codex_goal_resumer --config config.local.json
 | `--reset-buffer <sec>` | `120` | 重置时间点后的额外缓冲秒数，避免时钟偏差提前点击。 |
 | `--max-resumes <n>` | `0`（不限制） | 最大**已确认成功**自动续跑次数（`0` 表示持续守护不限制，可设为正整数限制轮次）。 |
 | `--allow-mouse-fallback` | 关 | 当按钮不支持 UIA `InvokePattern` 时，允许唤醒窗口并点击按钮中心坐标。 |
-| `--keep-awake` | 关 | 运行期间调用 `SetThreadExecutionState` 阻止系统休眠与息屏（退出自动恢复）。 |
+| `--keep-awake` | 关 | 运行期间调用 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)` 阻止系统休眠，同时**允许显示器正常息屏**（退出自动恢复）。 |
+| `--keep-display-awake` | 关 | 在防休眠基础上额外强制屏幕常亮（附加 `ES_DISPLAY_REQUIRED`）。 |
 | `--log-file <path>` | 无 | 输出日志到指定文件。 |
 | `--lock-file <path>` | `%TEMP%\codex-goal-resumer.lock` | 单实例锁文件路径。 |
 
 ## 安全机制与注意事项
 
-- **锁屏限制**：Windows 锁屏后系统会隔离桌面 UI Automation 与输入事件。使用本工具无人值守挂机时，请配合 `--keep-awake` 并关闭系统自动锁屏，同时保持 ChatGPT / Codex 窗口处于打开状态（不要最小化到托盘）。
+- **锁屏限制**：Windows 锁屏后系统会隔离桌面 UI Automation 与输入事件。使用本工具无人值守挂机时，请配合 `--keep-awake`（阻止整机休眠且允许屏幕正常息屏），并在 Windows「登录选项」中关闭离开后自动要求重新登录，同时保持 ChatGPT / Codex 窗口处于打开状态（不要最小化到托盘）。
 - **绝不触发高危按钮**：内置安全黑名单始终拦截 `重置使用量`、`升级`、`删除`、`充值` 等按钮；即便自定义 `--button-pattern` 也无法绕过该拦截。
 - **单实例保护**：默认通过锁文件防止重复启动多个守护进程造成重复点击；若旧进程异常退出，下次启动会自动清理失效 PID 锁。
 - **隐私与 Git 提交**：`config.local.json`、`logs/`、`*.lock` 均已加入 [.gitignore](.gitignore)，请勿将包含本机路径或私有对话截图/日志的文件提交到公开仓库。

@@ -104,7 +104,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--keep-awake",
         action="store_true",
         default=None,
-        help="Suppress Windows system/display sleep while running.",
+        help="Suppress Windows system sleep while running (allows display to turn off).",
+    )
+    parser.add_argument(
+        "--keep-display-awake",
+        action="store_true",
+        default=None,
+        help="Also force the display to stay on (adds ES_DISPLAY_REQUIRED).",
     )
     parser.add_argument(
         "--log-file",
@@ -144,6 +150,8 @@ def apply_cli_overrides(cfg: AppConfig, args: argparse.Namespace) -> AppConfig:
         cfg.allow_mouse_fallback = args.allow_mouse_fallback
     if args.keep_awake is not None:
         cfg.keep_awake = args.keep_awake
+    if args.keep_display_awake is not None:
+        cfg.keep_display_awake = args.keep_display_awake
     if args.dry_run is not None:
         cfg.dry_run = args.dry_run
     if args.log_file is not None:
@@ -175,7 +183,12 @@ def run_inspect(cfg: AppConfig, backend: PowerShellUIABackend) -> int:
 
     now = datetime.now()
     for idx, win in enumerate(windows, start=1):
-        status = parse_limit_status(win.texts, now=now, buttons=win.buttons)
+        status = parse_limit_status(
+            win.texts,
+            now=now,
+            buttons=win.buttons,
+            max_reset_horizon_hours=cfg.max_reset_horizon_hours,
+        )
         candidate, reason = select_resume_button(win.buttons, custom_pattern=cfg.button_name_pattern)
 
         print(
@@ -193,6 +206,8 @@ def run_inspect(cfg: AppConfig, backend: PowerShellUIABackend) -> int:
                 f"Parsed reset   : {status.reset_at.strftime('%Y-%m-%d %H:%M:%S')} "
                 f"(source={status.source}, raw='{status.raw_reset_text}')"
             )
+        elif status.source == "stale_clock_time":
+            print(f"Ignored stale  : raw='{status.raw_reset_text}' (exceeds max_reset_horizon_hours={cfg.max_reset_horizon_hours}h)")
         print(
             f"Resume button  : "
             f"{candidate.searchable_label or candidate.runtime_id if candidate else 'NONE'} ({reason})"
