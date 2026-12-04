@@ -78,8 +78,8 @@ python -m codex_goal_resumer --dry-run --once
 ### 4. 第三步：启动持续守护
 
 ```powershell
-# 使用命令行参数启动（防休眠 + 写入本地日志 + 重置后多等 120 秒再点 + 不限总续跑次数）
-python -m codex_goal_resumer --keep-awake --reset-buffer 120 --max-resumes 0 --log-file logs/resumer.log
+# 使用命令行参数启动（防休眠 + 后台自动还原最小化窗口 + 写入本地日志 + 重置后多等 120 秒再点 + 不限总续跑次数）
+python -m codex_goal_resumer --keep-awake --auto-restore-window --reset-buffer 120 --max-resumes 0 --log-file logs/resumer.log
 ```
 
 或复制 [config.example.json](config.example.json) 为 `config.local.json`（已被 `.gitignore` 忽略），按需修改后启动：
@@ -102,6 +102,7 @@ python -m codex_goal_resumer --config config.local.json
 | `--reset-buffer <sec>` | `120` | 重置时间点后的额外缓冲秒数，避免时钟偏差提前点击。 |
 | `--max-resumes <n>` | `0`（不限制） | 最大**已确认成功**自动续跑次数（`0` 表示持续守护不限制，可设为正整数限制轮次）。 |
 | `--allow-mouse-fallback` | 关 | 当按钮不支持 UIA `InvokePattern` 时，允许唤醒窗口并点击按钮中心坐标。 |
+| `--auto-restore-window` | 关 | 当检测到目标窗口被最小化时，自动通过 `SW_SHOWNOACTIVATE` 无焦点还原窗口，避免 Chromium 冻结 UIA 树。 |
 | `--keep-awake` | 关 | 运行期间调用 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)` 阻止系统休眠，同时**允许显示器正常息屏**（退出自动恢复）。 |
 | `--keep-display-awake` | 关 | 在防休眠基础上额外强制屏幕常亮（附加 `ES_DISPLAY_REQUIRED`）。 |
 | `--log-file <path>` | 无 | 输出日志到指定文件。 |

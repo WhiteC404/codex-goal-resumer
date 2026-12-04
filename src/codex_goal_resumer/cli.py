@@ -101,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow falling back to coordinate click if UIA InvokePattern is unsupported.",
     )
     parser.add_argument(
+        "--auto-restore-window",
+        action="store_true",
+        default=None,
+        help="Restore minimized target windows in the background (SW_SHOWNOACTIVATE) so Chromium updates UIA.",
+    )
+    parser.add_argument(
         "--keep-awake",
         action="store_true",
         default=None,
@@ -148,6 +154,8 @@ def apply_cli_overrides(cfg: AppConfig, args: argparse.Namespace) -> AppConfig:
         cfg.max_resumes = args.max_resumes
     if args.allow_mouse_fallback is not None:
         cfg.allow_mouse_fallback = args.allow_mouse_fallback
+    if args.auto_restore_window is not None:
+        cfg.auto_restore_window = args.auto_restore_window
     if args.keep_awake is not None:
         cfg.keep_awake = args.keep_awake
     if args.keep_display_awake is not None:
@@ -168,6 +176,7 @@ def run_inspect(cfg: AppConfig, backend: PowerShellUIABackend) -> int:
             process_pattern=cfg.process_pattern,
             title_pattern=cfg.title_pattern,
             max_elements=cfg.max_elements,
+            auto_restore_window=cfg.auto_restore_window,
         )
     except UIAError as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

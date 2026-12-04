@@ -11,6 +11,7 @@
   "max_resumes": 0,
   "button_name_pattern": null,
   "allow_mouse_fallback": false,
+  "auto_restore_window": true,
   "keep_awake": true,
   "keep_display_awake": false,
   "dry_run": false,

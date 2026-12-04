@@ -18,13 +18,16 @@ class FakeBackend:
         self.windows = windows
         self.invoke_ok = invoke_ok
         self.invoked_runtime_ids: list[str] = []
+        self.last_auto_restore_window = False
 
     def snapshot(
         self,
         process_pattern: str,
         title_pattern: str,
         max_elements: int = 2500,
+        auto_restore_window: bool = False,
     ) -> list[WindowSnapshot]:
+        self.last_auto_restore_window = auto_restore_window
         return list(self.windows)
 
     def invoke_button(
@@ -271,6 +274,38 @@ class RunnerTests(unittest.TestCase):
         runner = GoalResumerRunner(AppConfig(), backend, clock=clock, sleeper=lambda _: None)
         res = runner.run_cycle()
         self.assertEqual(res.action, "uia_empty")
+
+    def test_minimized_window_reports_warning_instead_of_watching(self) -> None:
+        clock = FakeClock(datetime(2026, 12, 4, 13, 24, 0))
+        minimized_win = WindowSnapshot(
+            window_title="ChatGPT",
+            process_name="ChatGPT",
+            process_id=1234,
+            texts=("你已达到使用上限。",),
+            buttons=(
+                UIAButton(runtime_id="1", name="进行中的目标 迭代 19h 3m 15s", is_enabled=True, supports_invoke=True),
+                UIAButton(runtime_id="2", name="暂停目标", is_enabled=True, supports_invoke=True),
+            ),
+            is_minimized=True,
+        )
+        backend = FakeBackend([minimized_win])
+        runner = GoalResumerRunner(
+            AppConfig(auto_restore_window=True),
+            backend,
+            clock=clock,
+            sleeper=lambda _: None,
+        )
+        res = runner.run_cycle()
+        self.assertEqual(res.action, "window_minimized")
+        self.assertTrue(backend.last_auto_restore_window)
+
+    def test_watching_message_includes_live_goal_bar_label(self) -> None:
+        clock = FakeClock(datetime(2026, 12, 4, 13, 30, 0))
+        backend = FakeBackend([self._running_window()])
+        runner = GoalResumerRunner(AppConfig(), backend, clock=clock, sleeper=lambda _: None)
+        res = runner.run_cycle()
+        self.assertEqual(res.action, "watching")
+        self.assertIn("goal='进行中的目标 繼續自我檢查 5h 0m'", res.message)
 
     def test_click_cooldown_prevents_spam_clicks(self) -> None:
         clock = FakeClock(datetime(2026, 11, 28, 4, 49, 0))

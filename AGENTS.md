@@ -41,6 +41,7 @@
 - **自底向上解析重置时间与防聊天记录干扰**：`parse_limit_status` 必须按 DOM 逆序（底部最新弹窗优先）扫描，且时钟时间提取仅允许在包含重置/限额上下文词（`RESET_TIME_CONTEXT_KEYWORDS`）的文本中进行，绝不匹配聊天正文里孤立的 `在 HH:MM` / `at HH:MM`。
 - **确认恢复才计次与单轮快速重试**：点击「恢复目标」后须在后续轮询确认退出受限状态进入 `watching` 才累加 `resumes_performed`；若首击仅关闭了额度弹窗且 Goal 仍处于 `目标使用受限`，保留原排程并在 `min_click_interval_seconds`（默认 `60s`）后快速重试，超过 `max_retries_per_window`（默认 `5` 次）后自动退避 `fallback_wait_seconds`。
 - **过期缓存时钟时间防呆与弹窗消失释放**：不带日期的 `HH:MM` 若跨日滚算后超过 `max_reset_horizon_hours`（默认 `6.5` 小时，如上午 10:13 闪现旧弹窗 `04:08` 被滚算成次日 `04:08`），须判为 `stale_clock_time` 而非死锁 18 小时；若原排程来自弹窗且连续 2 次轮询弹窗已消失、Goal 仍停在 `恢复目标`，须立即释放旧排程并探测恢复；若窗口 `buttons` 为空则返回 `uia_empty` 而非误报 `watching`。
+- **最小化防冻结与 Goal 状态日志**：Chromium 窗口最小化后会冻结 UIA 树；当 `window.is_minimized` 为真时，`GoalResumerRunner` 必须返回 `window_minimized` 告警而不得误报 `watching`；传入 `--auto-restore-window` 时 `uia_bridge.ps1` 通过 `ShowWindow(SW_SHOWNOACTIVATE)` 无焦点还原窗口后再扫描。`[watching]` 日志附带实时 `goal='...'` 文本，便于直接从日志判断是否停滞。
 - **避免误判 Goal 已运行时长**：界面中类似 `目标使用受限 ... • 4h 43m 49s` 的时长是 Goal 已运行时间，**不是**剩余等待时间；相对时长正则仅允许在明确带有重置/重试语义词（如 `resets in`、`后重试`、`后重置`）时生效。
 - **跨午夜与刚过重置点处理**：`resolve_clock_time` 保留 `PAST_GRACE_MINUTES = 15` 宽限窗口，避免刚过重置点（如 `04:46` 重置、当前 `04:49`）被误滚到次日；连续限额状态下由 `GoalResumerRunner` 缓存 `_scheduled_resume_at` 防止长时间停留后误滚。
 
@@ -49,7 +50,7 @@
 每次修改代码后，在仓库根目录执行以下验证：
 
 ```powershell
-# 1. 运行全部单元测试（当前共 26 项）
+# 1. 运行全部单元测试（当前共 28 项）
 $env:PYTHONPATH = "src"
 python -m unittest discover -s tests -v
 

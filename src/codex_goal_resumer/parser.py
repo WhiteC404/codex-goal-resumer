@@ -101,6 +101,20 @@ LIMITED_GOAL_BUTTON_INDICATORS: tuple[str, ...] = (
     "goal rate limited",
 )
 
+# Prefixes used to identify the Goal status bar button for diagnostic logging.
+GOAL_BAR_PREFIXES: tuple[str, ...] = (
+    "进行中的目标",
+    "進行中的目標",
+    "已暂停的目标",
+    "已暫停的目標",
+    "目标使用受限",
+    "目標使用受限",
+    "running goal",
+    "active goal",
+    "paused goal",
+    "goal rate limited",
+)
+
 # Priority tiers for locating the Resume Goal button (matched strictly as exact button labels).
 RESUME_BUTTON_TIERS: tuple[tuple[str, ...], ...] = (
     (
@@ -257,6 +271,18 @@ def resolve_clock_time(hour: int, minute: int, ampm: str | None, now: datetime) 
     if candidate < now - timedelta(minutes=PAST_GRACE_MINUTES):
         candidate += timedelta(days=1)
     return candidate
+
+
+def extract_goal_bar_label(buttons: Sequence[UIAButton]) -> str | None:
+    """Return the accessible label of the Goal status bar button if present."""
+    for btn in buttons:
+        name = btn.name.strip()
+        if not name:
+            continue
+        lowered = name.lower()
+        if any(lowered.startswith(prefix) for prefix in GOAL_BAR_PREFIXES):
+            return name
+    return None
 
 
 def _has_active_running_goal(buttons: Sequence[UIAButton]) -> bool:

@@ -9,7 +9,8 @@ param(
     [string]$TitlePattern = "",
     [string]$TargetRuntimeId = "",
     [int]$MaxElements = 2500,
-    [switch]$AllowMouseFallback
+    [switch]$AllowMouseFallback,
+    [switch]$AutoRestoreMinimized
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,6 +49,7 @@ public static class NativeWin32 {
         [MarshalAs(UnmanagedType.IUnknown)] out object ppvObject
     );
 
+    public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_RESTORE = 9;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
@@ -165,6 +167,12 @@ function Get-MatchingWindows {
                 if ($procOk -and $titleOk) {
                     $hwnd = [IntPtr]$win.Current.NativeWindowHandle
                     $isMin = ($hwnd -ne [IntPtr]::Zero) -and [NativeWin32]::IsIconic($hwnd)
+                    if ($isMin -and $AutoRestoreMinimized -and $hwnd -ne [IntPtr]::Zero) {
+                        # Restore without stealing focus so Chromium unfreezes its UIA tree.
+                        [void][NativeWin32]::ShowWindow($hwnd, [NativeWin32]::SW_SHOWNOACTIVATE)
+                        Start-Sleep -Milliseconds 350
+                        $isMin = [NativeWin32]::IsIconic($hwnd)
+                    }
                     $matched.Add([pscustomobject]@{
                         Element     = $win
                         WindowHandle = $hwnd

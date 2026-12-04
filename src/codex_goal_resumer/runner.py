@@ -14,7 +14,14 @@ from pathlib import Path
 from typing import Callable
 
 from .config import AppConfig
-from .parser import LimitStatus, UIAButton, WindowSnapshot, parse_limit_status, select_resume_button
+from .parser import (
+    LimitStatus,
+    UIAButton,
+    WindowSnapshot,
+    extract_goal_bar_label,
+    parse_limit_status,
+    select_resume_button,
+)
 from .uia_client import UIABackend, UIAError
 
 logger = logging.getLogger("codex_goal_resumer")
@@ -197,6 +204,7 @@ class GoalResumerRunner:
                 process_pattern=self.config.process_pattern,
                 title_pattern=self.config.title_pattern,
                 max_elements=self.config.max_elements,
+                auto_restore_window=self.config.auto_restore_window,
             )
         except UIAError as exc:
             return CycleResult(
@@ -217,6 +225,16 @@ class GoalResumerRunner:
             )
 
         window, status = self._select_active_window(windows, now)
+        if window.is_minimized:
+            return CycleResult(
+                action="window_minimized",
+                message=(
+                    f"Matched window '{window.window_title}' is minimized; Chromium freezes UIA "
+                    f"updates while minimized. Restore the window or pass --auto-restore-window."
+                ),
+                sleep_seconds=self.config.poll_interval_seconds,
+            )
+
         if not window.buttons and len(window.texts) <= 1:
             return CycleResult(
                 action="uia_empty",
@@ -226,6 +244,9 @@ class GoalResumerRunner:
                 ),
                 sleep_seconds=self.config.poll_interval_seconds,
             )
+
+        goal_label = extract_goal_bar_label(window.buttons)
+        goal_hint = f" | goal='{goal_label}'" if goal_label else ""
 
         if not status.is_limited:
             confirmed_note = ""
@@ -237,7 +258,7 @@ class GoalResumerRunner:
                 action="watching",
                 message=(
                     f"Goal running normally on '{window.window_title}' "
-                    f"(no rate-limit banner detected){confirmed_note}."
+                    f"(no rate-limit banner detected){confirmed_note}{goal_hint}."
                 ),
                 sleep_seconds=self.config.poll_interval_seconds,
                 limit_status=status,
@@ -423,7 +444,13 @@ class GoalResumerRunner:
             try:
                 while True:
                     result = self.run_cycle()
-                    if result.action in ("uia_error", "uia_empty", "invoke_failed", "button_not_found"):
+                    if result.action in (
+                        "uia_error",
+                        "uia_empty",
+                        "window_minimized",
+                        "invoke_failed",
+                        "button_not_found",
+                    ):
                         logger.warning("[%s] %s", result.action, result.message)
                     else:
                         logger.info("[%s] %s", result.action, result.message)

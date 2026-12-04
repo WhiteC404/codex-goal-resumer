@@ -8,6 +8,7 @@ from datetime import datetime
 from codex_goal_resumer.parser import (
     UIAButton,
     UIARect,
+    extract_goal_bar_label,
     is_forbidden_button,
     parse_limit_status,
     select_resume_button,
@@ -219,6 +220,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(status.source, "stale_clock_time")
 
         self.assertTrue(is_forbidden_button(buttons[0]))
+        self.assertEqual(extract_goal_bar_label(buttons), buttons[0].name)
         selected, _ = select_resume_button(buttons)
         self.assertIsNotNone(selected)
         assert selected is not None

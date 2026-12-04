@@ -24,6 +24,7 @@ class AppConfig:
     max_resumes: int = 0
     button_name_pattern: str | None = None
     allow_mouse_fallback: bool = False
+    auto_restore_window: bool = False
     keep_awake: bool = False
     keep_display_awake: bool = False
     dry_run: bool = False

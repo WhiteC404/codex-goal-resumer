@@ -31,6 +31,7 @@ class UIABackend(Protocol):
         process_pattern: str,
         title_pattern: str,
         max_elements: int = 2500,
+        auto_restore_window: bool = False,
     ) -> list[WindowSnapshot]: ...
 
     def invoke_button(
@@ -160,19 +161,21 @@ class PowerShellUIABackend:
         process_pattern: str,
         title_pattern: str,
         max_elements: int = 2500,
+        auto_restore_window: bool = False,
     ) -> list[WindowSnapshot]:
-        payload = self._run_bridge(
-            [
-                "-Action",
-                "snapshot",
-                "-ProcessPattern",
-                process_pattern,
-                "-TitlePattern",
-                title_pattern,
-                "-MaxElements",
-                str(max_elements),
-            ]
-        )
+        args = [
+            "-Action",
+            "snapshot",
+            "-ProcessPattern",
+            process_pattern,
+            "-TitlePattern",
+            title_pattern,
+            "-MaxElements",
+            str(max_elements),
+        ]
+        if auto_restore_window:
+            args.append("-AutoRestoreMinimized")
+        payload = self._run_bridge(args)
         return _parse_snapshot_payload(payload)
 
     def invoke_button(
